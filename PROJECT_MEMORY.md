@@ -177,3 +177,31 @@
 
 - 旧有状态版本曾在H2和隔离PostgreSQL17.10上通过26项测试及真实HTTP验证；移除CSV导入后通过21项测试。之后曾替换为完全无状态版本，现采用第11节的Redis轮换方案；旧版本撤销语义不作为当前依据。
 - 历史测试仅使用临时数据库和虚构账号，临时服务已关闭，未配置或修改用户的实际业务数据库。工作区改动未提交Git。
+
+## 13. 2026-12-08 登录页面与统一响应更新
+
+- 用户本轮要求：“重新基于代码生成一个登陆页面”，随后追加“帮我把返回格式全部改成R”。这是本轮变更依据。
+- 开始本轮时，代码已迁移到独立 `auth/` 模块，接口为 `/auth/login`、`/auth/refresh`、`/auth/info`、`/auth/logout`；双令牌改为 JSON 请求/响应、用户表为 `users`、access 鉴权查询 Redis、刷新查询用户表。本轮按实际代码适配，这些先存代码差异属于观察到的实现状态，不应视为用户重新确认全部架构。第11节中旧接口和 Cookie 方案不再描述当前实现。
+- 已实现：重做原生 HTML/CSS/JS 登录页面，浅色绿系双栏与窄屏布局，支持登录、密码显示、账号帮助、师生身份、个人信息、刷新及退出。仅在内存持有双令牌；刷新/关闭页面后重新登录；页面明确提示此行为。当前只展示账号信息，未实现课程业务首页跳转。
+- 已实现：四个认证接口、Security 鉴权错误与全局异常统一返回 R。成功 code 为字符串 `200`；失败为字符串状态码并使用对应 HTTP 状态。登录和刷新均为 `R<LoginResponse>`，双令牌位于 data。用户信息不再序列化 password 哈希。
+- 配套修复：匿名放行首页及页面 CSS/JS；请求参数非空校验；不存在账号返回认证错误；JWT 读取键与现有 `auth.jwt.*` 配置对齐；补充 validation、PostgreSQL 驱动与测试用 H2 依赖；JWT 签发明确使用 HS256（真实签发测试复现原先无法选取签名密钥）。未修改实际数据库或 Redis 数据。
+- 运行时仍需设置有效 JWT_SECRET：原配置中的示例默认值不足32字节。测试使用独立32字节测试密钥，不将测试配置打入生产包。用法以 `docs/auth-usage.md` 为准；旧设计文档是历史记录。
+- 本轮验证结果：`auth` 模块20项Java测试通过，10项JavaScript交互测试通过，Maven package成功。Java测试使用隔离H2和Redis mock，未验证真实业务库或真实Redis联调。浏览器检查密码切换、账号帮助和390px窄屏（无横向溢出）。
+
+## 14. 2026-12-08 用户手动测试准备
+
+- 用户最初要求通过真实数据库验证，随后明确纠正为“你更改前端就行了，然后给我前端启动的方式，并加入测试数据，我自己测试”。据此停止自动接口验证，后续保留前端接入与手动测试数据准备范围，不继续修改后端。
+- 当前用户启动的应用端口为8000，前端由同一Spring Boot应用托管，访问 http://localhost:8000/，无需单独前端进程。早先8765只是静态预览。
+- 已向用户当前配置的真实 PostgreSQL `postgres.cskg.users` 加入 student01（STUDENT）和 teacher01（TEACHER），用于用户手动测试；密码以BCrypt保存，测试登录信息见 `docs/login-manual-test.md`。保留测试数据，不自动删除。
+- 已保存 `docs/sql/login-demo-data.sql`，只在同名账号不存在时插入，不覆盖已有账号。中断自动验证前创建的两条随机临时账号已精确删除；对应临时Redis会话无残留。未更改其他账号。
+- 自动验证已中断，不将本轮记为完整真实数据库测试通过。由用户自行在页面完成后续测试。
+
+## 15. 2026-12-08 Refresh Cookie 与 CSRF（当前最新要求）
+
+- 用户明确要求“Refresh Token 使用 HttpOnly Cookie，加上csrf防护”。这次请求授权前后端认证流程调整，覆盖第13、14节中的双令牌内存方案与上轮仅前端准备的范围。
+- 已实现：登录和刷新仍返回 R<LoginResponse>，但JSON仅序列化data.accessToken；refreshToken通过HttpOnly Cookie下发，前端不再读取、保存或通过JSON提交它。Cookie名refresh_token，Path=/auth，SameSite=Lax，host-only，Max-Age=7天；刷新成功续期，刷新失败不改写Cookie。
+- 已实现：启用Spring Security CSRF，所有非安全方法均校验。GET /auth/csrf提供R包装的headerName/token；CookieCsrfTokenRepository使用HttpOnly的XSRF-TOKEN Cookie，Path=/，SameSite=Lax，不使用HttpSession。默认XOR处理保留。登录和退出后清除CSRF Cookie；所有POST之前重新获取token并通过X-XSRF-TOKEN提交。失败返回R和HTTP403。
+- 已实现：Access Token仍仅保存在页面内存；刷新页面时用Cookie恢复登录；页面内刷新请求合并，支持Web Locks时跨同源标签页串行处理CSRF获取及认证POST；退出成功清空Cookie和Access，服务异常保留状态供重试。
+- 与本次轮换流程相关的修复：Refresh JWT加入随机jti，避免同一秒内生成完全相同的刷新令牌，使Redis原子比较轮换可区分前后令牌。
+- 本地当前是HTTP服务，application.properties的auth.cookie-secure默认false以便手动测试；HTTPS部署设置AUTH_COOKIE_SECURE=true。Controller/Security配置缺省仍为true，HttpOnly始终启用。保留用户数据库/Redis配置与账号数据，本轮未操作业务服务或业务数据库。
+- 验证：29项Java隔离测试、13项JavaScript测试通过，Maven package成功。覆盖真实Security/CSRF过滤链、Cookie与请求头配对、Cookie属性、JSON不泄露refresh、失败不覆盖Cookie、退出清除、HTTP本地配置、JWT签发和jti唯一性、页面自动恢复与CSRF请求；数据库使用H2、Redis/UserService使用mock。需用户重启当前应用、Ctrl+F5后自行验证真实环境，见docs/login-manual-test.md。

@@ -1,164 +1,95 @@
 # 师生登录使用说明
 
-## 登录验证页面
+## 当前版本（2026-12-08：HttpOnly Cookie + CSRF）
 
-启动应用后访问 `http://localhost:8080/`（以实际服务端口为准）。页面是Spring Boot托管的原生HTML/CSS/JavaScript，无需Node、npm或独立前端服务；不要用 `file://` 直接打开HTML。
+以 `auth/` 模块代码为准。用户已确认 Refresh Token 使用 HttpOnly Cookie，并启用 CSRF 防护。本节替代此前双令牌同时由前端保存的描述；更早 `/api/auth` 设计保留为历史资料。
 
-页面支持账号密码登录、密码显示切换、当前用户及师生角色展示、验证当前用户、刷新登录状态和退出。刷新浏览器会尝试恢复登录；未登录时回到登录表单。错误密码、连接失败和服务错误均有提示。验证记录仅保留本次页面访问的最近4条操作，不显示密码或令牌。
+前端是 Spring Boot 同源托管的 HTML/CSS/JavaScript，应用启动后访问 http://localhost:8000/，无需单独启动前端服务。修改 Java 代码后需重启应用，再 Ctrl+F5 刷新页面。页面支持登录、师生身份、个人信息、刷新状态、刷新页面恢复登录及退出。
 
-请使用数据库中已存在且启用的账号。生产应用没有默认账号，测试用的虚构账号不会写入业务数据库。HTTP本地运行时设置 `AUTH_COOKIE_SECURE=false`；否则Cookie可能无法按预期工作。PostgreSQL、Redis和JWT配置见下文。
+## 令牌与 Cookie
 
-access仅保存在JavaScript内存中，不写入localStorage/sessionStorage；refresh由HttpOnly Cookie管理。每次POST前重新获取CSRF。页面内刷新请求合并，支持Web Locks的浏览器会串行处理同源多标签页的认证POST；不支持该API的浏览器请避免多标签页同时刷新。
+- Access Token：登录/刷新响应的 `data.accessToken`，仅保存在页面内存，不写入 localStorage、sessionStorage 或 Cookie。查询用户信息时通过 `Authorization: Bearer ...` 发送。
+- Refresh Token：只通过 `Set-Cookie` 下发，名称 `refresh_token`，`HttpOnly`、`SameSite=Lax`、`Path=/auth`、有效期7天，不设置 Domain。不会出现在 JSON 响应中，JavaScript 无法读取。浏览器在刷新和退出请求中自动携带它。
+- 刷新成功后同时更新 Access Token 和 Refresh Cookie，Cookie 有效期重新计算7天。刷新失败不写 Refresh Cookie，避免并发失败响应覆盖已成功轮换的 Cookie。
+- Refresh JWT 包含随机 `jti`，保证同一秒内刷新也产生不同的令牌；Redis仍通过Lua原子比较并替换令牌。
+- 退出成功后删除后端会话、清除 Refresh Cookie 和 CSRF Cookie，并清空内存 Access Token。Redis 故障时保留 Cookie 供重试；已经过期/无效的 Refresh Cookie 可清除。
+- 页面启动时尝试通过 Refresh Cookie 恢复登录；无有效 Cookie 时显示登录表单。
 
-2026-12-07验证：23项Maven测试通过且package成功。使用隔离H2、独立Redis和虚构师生账号完成浏览器验证：错误密码提示、学生登录、教师登录、获取当前用户、刷新登录、重载恢复、退出及退出后重载；检查390px窄屏无横向溢出。未连接业务PostgreSQL/Redis。
+## CSRF 防护
 
-## 环境与数据库
+所有非安全方法（包括登录、刷新、退出 POST）均由 Spring Security CSRF 过滤器校验，不因携带 Bearer Token 而跳过。
 
-使用Java 21、Maven、PostgreSQL和Redis。数据库连接直接在`src/main/resources/application.properties`中填写：
+前端每次 POST 前先请求 `GET /auth/csrf`，取得 `data.headerName` 与 `data.token`，然后通过该请求头发送 token。Cookie 与请求头缺失或不匹配时返回 HTTP 403 和统一 `R`，业务操作不会执行。
 
-```properties
-spring.datasource.url=jdbc:postgresql://localhost:5432/bysj
-spring.datasource.username=postgres
-spring.datasource.password=YOUR_DATABASE_PASSWORD
+CSRF Cookie 名为 `XSRF-TOKEN`，也设置 HttpOnly、SameSite=Lax、Path=/；页面通过 CSRF 接口获取请求头所需的 token，不读取 Cookie。使用 CookieCsrfTokenRepository，不创建 HttpSession。保留默认的 XOR token 处理。登录和退出后清除旧 CSRF Cookie；前端下次 POST 重新获取。
 
-spring.data.redis.host=localhost
-spring.data.redis.port=6379
-spring.data.redis.password=
-spring.data.redis.database=0
-spring.data.redis.timeout=2s
-spring.data.redis.connect-timeout=2s
+支持 Web Locks 的浏览器会把“获取 CSRF + 认证 POST”放在同一个同源锁内，串行协调多标签页操作。不支持 Web Locks 时，后端仍执行 CSRF 与 Redis 原子校验，但同时操作多个标签页可能需要重新登录。
+
+## 统一 R 响应与接口
+
+成功 `code` 是字符串 `200`，错误使用对应字符串 HTTP 状态码，并返回对应 HTTP 状态。
+
+登录、刷新成功：
+
+```json
+{"code":"200","message":"操作成功","data":{"accessToken":"..."}}
 ```
 
-Redis连接信息也由你填写；本地无密码可保留空值，启动应用前启动Redis。Redis丢失有效令牌状态后需重新登录；部署时使用适当的持久化及访问控制。
+CSRF 校验失败（HTTP 403）：
 
-本机默认java此前为19，可在PowerShell中切换：
+```json
+{"code":"403","message":"请求校验失败，请重新获取CSRF令牌","data":null}
+```
+
+| 方法与路径 | 请求 | 成功 data |
+| --- | --- | --- |
+| GET /auth/csrf | 无 | headerName、token |
+| POST /auth/login | CSRF Cookie/头；JSON username、password | accessToken；Refresh Token 通过 Cookie 下发 |
+| POST /auth/refresh | CSRF Cookie/头；refresh_token Cookie；无需请求体 | accessToken；更新 Refresh Cookie |
+| GET /auth/info | Authorization: Bearer accessToken | id、username、realName、role，不含密码哈希 |
+| POST /auth/logout | CSRF Cookie/头；refresh_token Cookie；无需请求体 | null；清除 Cookie |
+
+刷新接口不再接受请求体中的 refreshToken 作为认证凭证；缺少 Refresh Cookie 返回401。退出没有 Refresh Cookie 时为幂等成功，但仍必须通过 CSRF 校验。请求不附带过期的 Access Token，以免它阻止刷新流程。
+
+```javascript
+async function authPost(path, body) {
+  const csrfResponse = await fetch('/auth/csrf', { credentials: 'same-origin', cache: 'no-store' });
+  if (!csrfResponse.ok) throw new Error('无法获取 CSRF Token');
+  const csrf = (await csrfResponse.json()).data;
+  const response = await fetch(`/auth/${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+  const result = await response.json();
+  if (!response.ok || result.code !== '200') throw new Error(result.message);
+  return result.data;
+}
+```
+
+## 启动与环境
+
+需要 Java 21、PostgreSQL、Redis。数据库及 Redis 连接信息位于 `auth/src/main/resources/application.properties`。JWT 使用 `auth.jwt.secret`、`auth.jwt.issuer`、`auth.jwt.audience`；签名秘密应为至少32字节的Base64值。
+
+本地现有服务采用 HTTP，因此该配置文件将 `auth.cookie-secure` 默认设置为 false。HTTPS 部署必须设置 `AUTH_COOKIE_SECURE=true`，Refresh 和 CSRF Cookie 都会带 Secure；代码层缺省值仍为 true。HttpOnly 在两种环境中始终开启。
 
 ```powershell
 $env:JAVA_HOME = 'C:/Users/10522/.jdks/jdk-21.0.12+8'
 $env:PATH = "$env:JAVA_HOME/bin;$env:PATH"
+mvn -f auth/pom.xml package
+java -jar auth/target/auth-0.0.1-SNAPSHOT.jar
 ```
 
-生成至少32字节的JWT签名秘密，保留它供重启使用，不提交到Git：
+本机已有手动测试账号及操作步骤见 `docs/login-manual-test.md`。本轮不修改这些账号，不自动操作用户正在运行的业务服务。
+
+## 隔离测试
 
 ```powershell
-$jwtKeyBytes = New-Object byte[] 32
-[System.Security.Cryptography.RandomNumberGenerator]::Fill($jwtKeyBytes)
-$env:JWT_SECRET = [Convert]::ToBase64String($jwtKeyBytes)
-# 仅HTTP本地开发设置false；HTTPS部署保持默认true。
-$env:AUTH_COOKIE_SECURE = 'false'
-$env:REDIS_SERVER = 'D:/Redis-x64-5.0.14.1/redis-server.exe' # 测试依赖，可按机器修改
-mvn clean package
-java -jar target/bysj-0.0.1-SNAPSHOT.jar
+mvn -f auth/pom.xml test
+node --test auth/src/test/js/login.test.cjs
 ```
 
-JWT秘密为空、不是Base64或解码后不足32字节会导致启动失败。用户密码存BCrypt哈希，不能把明文直接填入password_hash。项目没有默认账号、本地CSV导入或公开注册接口。
+Java 测试使用独立 H2、测试密钥和 Redis/UserService mock，不连接业务 PostgreSQL/Redis。使用真实 Security 过滤链和 CSRF 接口生成 Cookie/请求头，验证保护、Cookie属性、JSON不泄露刷新凭证、清除及失败行为；真实JWT编码/解码验证签发和随机jti。
 
-Flyway自动迁移：V1保持原样，V2删除原来的会话和刷新令牌表，保留sys_user。升级后原格式令牌需要重新登录。Hibernate只验证结构。
-
-## 登录和刷新直接返回字符串
-
-统一响应R仍然保留。登录或刷新成功：
-
-```json
-{"code":"SUCCESS","message":"操作成功","data":"eyJ..."}
-```
-
-`data`就是access JWT，不再有`data.accessToken`等响应对象。refresh JWT通过HttpOnly Cookie下发，JavaScript不需要也不能读取该Cookie。
-
-| 方法和路径 | 请求 | 返回data |
-| --- | --- | --- |
-| GET /api/auth/csrf | 无 | headerName、token |
-| POST /api/auth/login | username、password | access字符串 |
-| POST /api/auth/refresh | refresh_token Cookie | 新access字符串；新refresh通过Cookie下发 |
-| GET /api/auth/me | Bearer access | id、username、realName、role |
-| POST /api/auth/logout | CSRF Cookie和头 | null |
-| POST /api/auth/change-password | Bearer access；oldPassword、newPassword | null |
-
-所有认证POST都需要CSRF Cookie和对应请求头。无效参数400，认证失败401，角色权限/CSRF失败403，Redis连接失败/超时503，其他内部错误500，失败也返回R。登录和改密请求不接受额外字段，例如role或目标userId。
-
-## 前端最小调用方式
-
-建议前后端同源，开发环境通过代理请求/api。access放前端内存，refresh留在浏览器Cookie中。
-
-```javascript
-let access = null;
-let csrf = null;
-
-async function loadCsrf() {
-  const response = await fetch('/api/auth/csrf', { credentials: 'same-origin' });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.message);
-  csrf = body.data;
-}
-
-async function login(username, password) {
-  await loadCsrf();
-  const response = await fetch('/api/auth/login', {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
-    body: JSON.stringify({ username, password })
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.message);
-  access = body.data;
-  await loadCsrf(); // 登录成功清除了旧CSRF Cookie。
-}
-
-async function me() {
-  const response = await fetch('/api/auth/me', {
-    headers: { Authorization: `Bearer ${access}` }
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.message);
-  return body.data;
-}
-
-let refreshPending = null;
-function refresh() {
-  // 同一页面只发一次刷新，并发业务请求共用此Promise。
-  if (refreshPending) return refreshPending;
-  refreshPending = (async () => {
-    await loadCsrf();
-    const response = await fetch('/api/auth/refresh', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { [csrf.headerName]: csrf.token }
-    });
-    const body = await response.json();
-    if (!response.ok) {
-      if (response.status === 401) access = null;
-      throw new Error(body.message);
-    }
-    access = body.data;
-  })().finally(() => { refreshPending = null; });
-  return refreshPending;
-}
-```
-
-刷新页面后可以调用refresh恢复access。刷新请求无需Authorization。不要对403/500/503盲目刷新；401时重新登录，503提示稍后重试。多个标签页还需要协调刷新（例如Web Locks），避免同一旧refresh被同时使用。登录、退出、改密后下次POST前重新获取CSRF；普通Bearer请求和刷新不清除CSRF。
-
-## JWT与Redis的分工
-
-access默认15分钟，refresh默认7天，由`auth.jwt.access-ttl`与`auth.jwt.refresh-ttl`配置。每次刷新同时签发新access和新refresh；新refresh的到期时间从本次刷新重新计算为7天，Cookie Max-Age和Redis TTL同步更新。持续刷新可以持续续期，本版没有绝对登录时长上限。access和refresh不能互换用途。
-
-access鉴权只验证JWT，不查数据库或Redis，也不使用HttpSession。refresh是有状态的：Redis每次登录保存一个`bysj:auth:refresh:<sid>`键，值为当前有效的jti，不保存JWT原文。Lua原子比较并替换jti；旧refresh立即失效，同一旧令牌并发刷新只有一次成功。失效/过期返回401，失败响应不设置Cookie，避免覆盖并发成功响应的新Cookie。
-
-退出会删除当前登录的Redis键，清除refresh和CSRF Cookie；前端同时清除内存access。改密成功时也撤销请求Cookie对应的当前登录，其他设备不受影响；未携带refresh Cookie的改密无法定位登录记录，因此只改密码。Redis撤销失败会回滚密码修改。Redis和数据库不构成分布式事务：若撤销后数据库提交失败，可能需重新登录，但旧密码不会静默被修改。
-
-已有access在退出、改密后仍可使用到自身过期。角色、禁用/删除状态不会自动同步到已有JWT；刷新也不查询用户表，持续续期会保留原身份快照。若运维需要禁止某个已有登录继续刷新，可删除其Redis键。这里未实现用户全设备撤销或禁用联动接口。
-
-Redis不可用时，登录、刷新及需要撤销的退出/改密请求返回503，绝不降级成可重复刷新的无状态refresh；已有access鉴权不受影响。刷新成功但响应丢失时，旧令牌已失效，需重新登录。
-
-角色来自签名后的JWT，/api/student/**要求STUDENT，/api/teacher/**要求TEACHER。/me返回的是登录时的信息快照，不查询用户表。后续课程、作业等业务仍需检查数据归属。
-
-为保持精简，本版本不内置登录限流状态；生产可在反向代理配置登录频率限制。登录验证页面见本文开头。
-
-## 测试
-
-```powershell
-# 测试会自动启动独立Redis进程，随机端口，不使用业务Redis。
-# 如redis-server不在PATH，指定可执行文件：
-$env:REDIS_SERVER = 'D:/Redis-x64-5.0.14.1/redis-server.exe'
-mvn test
-```
-
-默认使用内存H2和临时Redis，不连接你填写的业务数据库或Redis。Redis测试关闭持久化，测试JVM退出时停止进程。覆盖轮换、滑动过期、并发唯一成功、重放拒绝、退出撤销、Redis故障及改密回滚。另有迁移测试验证V2删除旧令牌表而保留用户数据。测试JWT密钥只在测试资源中，不打包到应用。
+JavaScript 测试执行实际脚本，在DOM和HTTP边界使用替身，验证自动恢复、每次POST获取CSRF、凭证自动携带、无refresh请求体、401/403/503处理及重复提交保护。真实应用由用户重启后手动验证。
