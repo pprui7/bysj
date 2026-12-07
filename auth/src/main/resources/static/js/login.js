@@ -2,632 +2,428 @@
 (() => {
   'use strict';
 
-  // 前后端同源时保持空字符串。
-  // 如果后端是 localhost:8080，而前端是 localhost:8000，
-  // 则改为：http://localhost:8080
-  const API_BASE = '';
-
-  const AUTH = '/auth';
-
-  // Access Token 仅存放在当前 JS 内存
-  let accessToken = null;
-
-  // 避免多个请求同时刷新 Token
-  let refreshPromise = null;
-
   const $ = (id) => document.getElementById(id);
 
-  const el = {
-    loginPanel: $('login-panel'),
-    accountPanel: $('account-panel'),
-    loginForm: $('login-form'),
-    loginFields: $('login-fields'),
+  const form = $('login-form');
+  const loginFields = $('login-fields');
+  const loginButton = $('login-button');
+  const loginLabel = $('login-label');
+  const statusBox = $('status');
+  const loginPanel = $('login-panel');
+  const accountPanel = $('account-panel');
+  const sessionBadge = $('session-badge');
+  const activity = $('activity');
+  const activityList = $('activity-list');
 
-    username: $('username'),
-    password: $('password'),
-    loginButton: $('login-button'),
-    loginLabel: $('login-label'),
-
-    togglePassword: $('toggle-password'),
-    accountHelp: $('account-help'),
-    helpNote: $('help-note'),
-
-    status: $('status'),
-    sessionBadge: $('session-badge'),
-
-    realName: $('real-name'),
-    role: $('role'),
-    avatar: $('avatar'),
-    accountName: $('account-name'),
-    userId: $('user-id'),
-    verifiedAt: $('verified-at'),
-
-    checkUser: $('check-user'),
-    refreshSession: $('refresh-session'),
-    logout: $('logout'),
-
-    activity: $('activity'),
-    activityList: $('activity-list')
-  };
-
-  // -------------------------
-  // 响应数据解析
-  // -------------------------
-
-  function unwrapData(result) {
-    let data = result;
-
-    for (let i = 0; i < 6; i++) {
-      if (!data || typeof data !== 'object') {
-        break;
-      }
-
-      if (
-          Object.prototype.hasOwnProperty.call(data, 'accessToken') ||
-          Object.prototype.hasOwnProperty.call(data, 'refreshToken') ||
-          Object.prototype.hasOwnProperty.call(data, 'username') ||
-          Object.prototype.hasOwnProperty.call(data, 'realName') ||
-          Object.prototype.hasOwnProperty.call(data, 'userId') ||
-          Object.prototype.hasOwnProperty.call(data, 'id')
-      ) {
-        return data;
-      }
-
-      if (data.data != null) {
-        data = data.data;
-      } else if (data.result != null) {
-        data = data.result;
-      } else if (data.payload != null) {
-        data = data.payload;
-      } else {
-        break;
-      }
-    }
-
-    return data;
+  if (!form) {
+    console.error('登录页面缺少 #login-form');
+    return;
   }
 
-  function getErrorMessage(data, fallback) {
-    return (
-        data?.message ||
-        data?.msg ||
-        data?.error ||
-        fallback
-    );
+  function showStatus(message, tone = 'info') {
+    if (!statusBox) return;
+    statusBox.textContent = message;
+    statusBox.dataset.tone = tone;
+    statusBox.hidden = false;
   }
 
-  // -------------------------
-  // 页面提示
-  // -------------------------
-
-  function showStatus(message, type = 'info') {
-    el.status.textContent = message;
-    el.status.dataset.type = type;
-    el.status.hidden = false;
+  function clearStatus() {
+    if (!statusBox) return;
+    statusBox.textContent = '';
+    statusBox.hidden = true;
+    delete statusBox.dataset.tone;
   }
 
-  function hideStatus() {
-    el.status.hidden = true;
-    el.status.textContent = '';
-  }
+  function addActivity(message, failed = false) {
+    if (!activity || !activityList) return;
 
-  function setBadge(loggedIn) {
-    el.sessionBadge.textContent =
-        loggedIn ? '已登录' : '未登录';
-
-    el.sessionBadge.dataset.loggedIn =
-        String(loggedIn);
-  }
-
-  function showLoginPanel() {
-    el.loginPanel.hidden = false;
-    el.accountPanel.hidden = true;
-    setBadge(false);
-  }
-
-  function showAccountPanel() {
-    el.loginPanel.hidden = true;
-    el.accountPanel.hidden = false;
-    setBadge(true);
-  }
-
-  function setLoginLoading(loading) {
-    el.loginButton.disabled = loading;
-    el.loginFields.disabled = loading;
-
-    el.loginLabel.textContent =
-        loading ? '正在登录...' : '登录平台';
-  }
-
-  // -------------------------
-  // 操作记录
-  // -------------------------
-
-  function addActivity(message) {
     const item = document.createElement('li');
-    const time = new Date().toLocaleTimeString('zh-CN');
+    if (failed) item.classList.add('failed');
 
-    item.textContent = `${time} · ${message}`;
+    const text = document.createElement('span');
+    text.textContent = message;
 
-    el.activityList.prepend(item);
-    el.activity.hidden = false;
+    const time = document.createElement('time');
+    time.dateTime = new Date().toISOString();
+    time.textContent = new Date().toLocaleTimeString();
+
+    item.append(text, time);
+    activityList.prepend(item);
+    activity.hidden = false;
   }
 
-  // -------------------------
-  // 统一 HTTP 请求
-  // -------------------------
-
-  async function request(path, options = {}, config = {}) {
-    const {
-      useAccessToken = true,
-      retry = true
-    } = config;
-
-    const headers = new Headers(options.headers || {});
-
-    headers.set('Accept', 'application/json');
-
-    // 普通业务接口携带 Access Token
-    if (useAccessToken && accessToken) {
-      headers.set(
-          'Authorization',
-          `Bearer ${accessToken}`
-      );
+  function setBusy(busy, label) {
+    if (loginButton) loginButton.disabled = busy;
+    if (loginFields) loginFields.disabled = busy;
+    if (loginLabel) {
+      loginLabel.textContent =
+          label || (busy ? '正在登录…' : '登录平台');
     }
+  }
 
-    let response;
+  async function readResponse(response) {
+    const raw = await response.text();
+    let body = null;
 
-    try {
-      response = await fetch(`${API_BASE}${path}`, {
-        ...options,
-        headers,
-
-        // 浏览器自动携带 HttpOnly Cookie
-        credentials: 'same-origin',
-
-        cache: 'no-store'
-      });
-    } catch (error) {
-      throw new Error('无法连接服务器，请检查网络和后端服务');
-    }
-
-    // Access Token 失效，自动刷新后重试一次
-    if (
-        response.status === 401 &&
-        useAccessToken &&
-        retry &&
-        path !== `${AUTH}/refresh`
-    ) {
-      const refreshed = await refreshAccessToken();
-
-      if (refreshed) {
-        return request(
-            path,
-            options,
-            {
-              useAccessToken: true,
-              retry: false
-            }
-        );
-      }
-
-      accessToken = null;
-    }
-
-    const responseText = await response.text();
-
-    let result = null;
-
-    if (responseText) {
+    if (raw) {
       try {
-        result = JSON.parse(responseText);
+        body = JSON.parse(raw);
       } catch {
-        if (response.ok) {
-          throw new Error('服务器返回的不是有效 JSON');
-        }
+        body = null;
       }
     }
 
     if (!response.ok) {
-      throw new Error(
-          getErrorMessage(
-              result,
-              `请求失败，HTTP ${response.status}`
-          )
-      );
+      const message =
+          body?.message ||
+          body?.msg ||
+          body?.error_description ||
+          (response.status === 401
+              ? '登录状态已失效，请重新登录。'
+              : response.status === 403
+                  ? '当前账号没有访问权限。'
+                  : `请求失败（HTTP ${response.status}）`);
+
+      throw new Error(message);
     }
 
-    // 如果后端使用业务状态码，按常见约定判断
-    if (
-        result &&
-        result.code != null &&
-        ![0, 200, '0', '200'].includes(result.code)
-    ) {
+    if (raw && body === null) {
       throw new Error(
-          getErrorMessage(result, '服务器处理请求失败')
+          '服务器返回内容不是有效 JSON，请检查接口响应。'
       );
     }
-
-    return result;
-  }
-
-  // -------------------------
-  // 保存 Access Token
-  // -------------------------
-
-  function saveAccessToken(result) {
-    const data = unwrapData(result);
 
     if (
-        !data ||
-        typeof data.accessToken !== 'string' ||
-        !data.accessToken.trim()
+        body &&
+        (
+            body.success === false ||
+            body.code === 'UNAUTHORIZED' ||
+            body.code === 401
+        )
     ) {
-      console.error('登录或刷新接口返回内容：', result);
-
       throw new Error(
-          '服务器没有返回 Access Token，请检查后端响应'
+          body.message || body.msg || '认证失败，请重新登录。'
       );
     }
 
-    accessToken = data.accessToken;
-
-    return data;
+    return body;
   }
 
-  // -------------------------
-  // 登录
-  // -------------------------
+  async function api(url, options = {}) {
+    const response = await fetch(url, {
+      method: options.method || 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
 
-  async function login(username, password) {
-    const result = await request(
-        `${AUTH}/login`,
-        {
-          method: 'POST',
+      headers: {
+        Accept: 'application/json',
 
-          headers: {
-            'Content-Type': 'application/json'
-          },
+        ...(options.body
+            ? { 'Content-Type': 'application/json' }
+            : {}),
 
-          // 账号密码只放在 POST 请求体中
-          // 不使用 URL 参数
-          body: JSON.stringify({
-            username: username,
-            password: password
-          })
-        },
-        {
-          useAccessToken: false,
-          retry: false
-        }
-    );
+        ...(options.headers || {})
+      },
 
-    saveAccessToken(result);
+      ...(options.body
+          ? { body: JSON.stringify(options.body) }
+          : {})
+    });
 
-    addActivity('账号登录成功');
-
-    return true;
+    return readResponse(response);
   }
 
-  // -------------------------
-  // 刷新 Access Token
-  // -------------------------
-
-  async function refreshAccessToken() {
-    if (refreshPromise) {
-      return refreshPromise;
+  function unwrap(payload) {
+    if (!payload || typeof payload !== 'object') {
+      return payload;
     }
 
-    refreshPromise = (async () => {
-      try {
-        const result = await request(
-            `${AUTH}/refresh`,
-            {
-              method: 'POST'
-            },
-            {
-              useAccessToken: false,
-              retry: false
-            }
-        );
+    if (payload.data !== undefined) {
+      return payload.data;
+    }
 
-        saveAccessToken(result);
+    if (payload.result !== undefined) {
+      return payload.result;
+    }
 
-        return true;
+    return payload;
+  }
 
-      } catch (error) {
-        accessToken = null;
-
-        console.warn(
-            '刷新 Access Token 失败：',
-            error.message
-        );
-
-        return false;
-
-      } finally {
-        refreshPromise = null;
+  function firstValue(object, keys, fallback = '') {
+    for (const key of keys) {
+      if (
+          object?.[key] !== undefined &&
+          object[key] !== null &&
+          object[key] !== ''
+      ) {
+        return object[key];
       }
-    })();
-
-    return refreshPromise;
-  }
-
-  // -------------------------
-  // 获取用户信息
-  // -------------------------
-
-  async function getUserInfo() {
-    const result = await request(
-        `${AUTH}/info`,
-        {
-          method: 'GET'
-        }
-    );
-
-    return unwrapData(result);
-  }
-
-  // -------------------------
-  // 显示用户信息
-  // -------------------------
-
-  function displayUser(user) {
-    if (!user || typeof user !== 'object') {
-      throw new Error('无法获取用户信息');
     }
 
-    const name =
-        user.realName ||
-        user.username ||
-        user.name ||
-        '用户';
-
-    const username =
-        user.username ||
-        user.account ||
-        '—';
-
-    const id =
-        user.id ??
-        user.userId ??
-        '—';
-
-    const role =
-        user.role ||
-        user.userRole ||
-        '用户';
-
-    el.realName.textContent = name;
-    el.role.textContent = role;
-    el.accountName.textContent = username;
-    el.userId.textContent = String(id);
-
-    el.avatar.textContent =
-        String(name).trim().charAt(0) || 'U';
-
-    el.verifiedAt.textContent =
-        new Date().toLocaleString('zh-CN');
-
-    showAccountPanel();
+    return fallback;
   }
 
-  // -------------------------
-  // 登录表单提交
-  // -------------------------
+  function showAccount(payload) {
+    const user = unwrap(payload) || {};
 
-  el.loginForm.addEventListener('submit', async (event) => {
+    const username = firstValue(
+        user,
+        ['username', 'userName', 'account'],
+        $('username')?.value || '已登录'
+    );
+
+    const realName = firstValue(
+        user,
+        ['realName', 'name', 'nickname', 'displayName'],
+        username
+    );
+
+    const userId = firstValue(
+        user,
+        ['id', 'userId', 'uid'],
+        '—'
+    );
+
+    const roleValue = firstValue(
+        user,
+        ['role', 'userRole', 'roleName'],
+        '用户'
+    );
+
+    const role = Array.isArray(roleValue)
+        ? roleValue.join('、')
+        : String(roleValue);
+
+    if ($('real-name')) {
+      $('real-name').textContent = String(realName);
+    }
+
+    if ($('account-name')) {
+      $('account-name').textContent = String(username);
+    }
+
+    if ($('user-id')) {
+      $('user-id').textContent = String(userId);
+    }
+
+    if ($('role')) {
+      $('role').textContent = role;
+    }
+
+    if ($('avatar')) {
+      $('avatar').textContent =
+          String(realName).trim().charAt(0) || 'U';
+    }
+
+    if ($('verified-at')) {
+      $('verified-at').textContent =
+          new Date().toLocaleString();
+    }
+
+    if (loginPanel) loginPanel.hidden = true;
+    if (accountPanel) accountPanel.hidden = false;
+
+    if (sessionBadge) {
+      sessionBadge.textContent = '已登录';
+      sessionBadge.classList.add('signed-in');
+    }
+  }
+
+  function showLogin() {
+    if (loginPanel) loginPanel.hidden = false;
+    if (accountPanel) accountPanel.hidden = true;
+
+    if (sessionBadge) {
+      sessionBadge.textContent = '未登录';
+      sessionBadge.classList.remove('signed-in');
+    }
+  }
+
+  async function loadCurrentUser() {
+    const payload = await api('/auth/info');
+    showAccount(payload);
+    return payload;
+  }
+
+  async function refreshAndLoadUser() {
+    await api('/auth/refresh', {
+      method: 'POST'
+    });
+
+    return loadCurrentUser();
+  }
+
+  // 登录
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    clearStatus();
 
-    hideStatus();
-
-    const username = el.username.value.trim();
-    const password = el.password.value;
+    const username = $('username')?.value.trim();
+    const password = $('password')?.value;
 
     if (!username || !password) {
-      showStatus('请输入账号和密码', 'error');
+      showStatus('请输入账号和密码。', 'error');
       return;
     }
 
-    setLoginLoading(true);
+    setBusy(true, '正在登录…');
 
     try {
-      // 先登录
-      await login(username, password);
+      await api('/auth/login', {
+        method: 'POST',
+        body: {
+          username,
+          password
+        }
+      });
 
-      // 再获取用户信息
-      const user = await getUserInfo();
+      // 登录成功后验证 Cookie 是否生效
+      await loadCurrentUser();
 
-      displayUser(user);
-
-      // 登录成功后清空密码输入框
-      el.password.value = '';
-
-      showStatus(
-          `欢迎回来，${user.realName || user.username || ''}`,
-          'success'
-      );
-
-    } catch (error) {
-      accessToken = null;
-
-      showStatus(error.message, 'error');
-
-      addActivity('登录失败：' + error.message);
-
-    } finally {
-      setLoginLoading(false);
-    }
-  });
-
-  // -------------------------
-  // 显示 / 隐藏密码
-  // -------------------------
-
-  el.togglePassword.addEventListener('click', () => {
-    const visible = el.password.type === 'text';
-
-    el.password.type = visible ? 'password' : 'text';
-
-    el.togglePassword.textContent =
-        visible ? '显示' : '隐藏';
-
-    el.togglePassword.setAttribute(
-        'aria-pressed',
-        String(!visible)
-    );
-  });
-
-  // -------------------------
-  // 忘记密码提示
-  // -------------------------
-
-  el.accountHelp.addEventListener('click', () => {
-    const expanded =
-        el.accountHelp.getAttribute('aria-expanded') === 'true';
-
-    el.accountHelp.setAttribute(
-        'aria-expanded',
-        String(!expanded)
-    );
-
-    el.helpNote.hidden = expanded;
-  });
-
-  // -------------------------
-  // 更新个人信息
-  // -------------------------
-
-  el.checkUser.addEventListener('click', async () => {
-    el.checkUser.disabled = true;
-
-    try {
-      const user = await getUserInfo();
-
-      displayUser(user);
-
-      showStatus('个人信息更新成功', 'success');
-
-      addActivity('更新个人信息成功');
-
-    } catch (error) {
-      showStatus(error.message, 'error');
-
-    } finally {
-      el.checkUser.disabled = false;
-    }
-  });
-
-  // -------------------------
-  // 手动刷新登录状态
-  // -------------------------
-
-  el.refreshSession.addEventListener('click', async () => {
-    el.refreshSession.disabled = true;
-
-    try {
-      const refreshed = await refreshAccessToken();
-
-      if (!refreshed) {
-        throw new Error('登录状态已失效，请重新登录');
+      if ($('password')) {
+        $('password').value = '';
       }
 
-      const user = await getUserInfo();
-
-      displayUser(user);
-
-      showStatus('登录状态刷新成功', 'success');
-
-      addActivity('刷新登录状态成功');
+      showStatus('登录成功，欢迎回来。', 'success');
+      addActivity('登录成功');
 
     } catch (error) {
-      accessToken = null;
+      showLogin();
 
-      showLoginPanel();
-
-      showStatus(error.message, 'error');
-
-    } finally {
-      el.refreshSession.disabled = false;
-    }
-  });
-
-  // -------------------------
-  // 退出登录
-  // -------------------------
-
-  el.logout.addEventListener('click', async () => {
-    el.logout.disabled = true;
-
-    try {
-      await request(
-          `${AUTH}/logout`,
-          {
-            method: 'POST'
-          },
-          {
-            useAccessToken: false,
-            retry: false
-          }
-      );
-
-      showStatus('退出登录成功', 'success');
-
-      addActivity('退出登录成功');
-
-    } catch (error) {
       showStatus(
-          '退出请求失败：' + error.message,
+          error.message || '登录失败，请稍后重试。',
           'error'
       );
 
+      addActivity(
+          error.message || '登录失败',
+          true
+      );
+
     } finally {
-      // 清除内存中的 Access Token
-      accessToken = null;
-
-      el.logout.disabled = false;
-
-      showLoginPanel();
+      setBusy(false, '登录平台');
     }
   });
 
-  // -------------------------
-  // 页面初始化：恢复登录
-  // -------------------------
+  // 显示 / 隐藏密码
+  $('toggle-password')?.addEventListener('click', () => {
+    const input = $('password');
+    const button = $('toggle-password');
 
-  async function initialize() {
-    showLoginPanel();
-    hideStatus();
-    setLoginLoading(false);
+    if (!input || !button) return;
+
+    const visible = input.type === 'password';
+
+    input.type = visible ? 'text' : 'password';
+    button.textContent = visible ? '隐藏' : '显示';
+
+    button.setAttribute(
+        'aria-pressed',
+        String(visible)
+    );
+  });
+
+  // 忘记密码提示
+  $('account-help')?.addEventListener('click', () => {
+    const note = $('help-note');
+    const button = $('account-help');
+
+    if (!note || !button) return;
+
+    note.hidden = !note.hidden;
+
+    button.setAttribute(
+        'aria-expanded',
+        String(!note.hidden)
+    );
+  });
+
+  // 更新个人信息
+  $('check-user')?.addEventListener('click', async () => {
+    clearStatus();
 
     try {
-      // 浏览器自动携带 Refresh Token Cookie
-      const refreshed = await refreshAccessToken();
+      await loadCurrentUser();
 
-      if (!refreshed) {
-        accessToken = null;
-        return;
-      }
-
-      // 获取当前用户信息
-      const user = await getUserInfo();
-
-      displayUser(user);
-
-      showStatus('已自动恢复登录状态', 'success');
-
-      addActivity('通过 Refresh Token Cookie 恢复登录');
+      showStatus('个人信息已更新。', 'success');
+      addActivity('更新个人信息成功');
 
     } catch (error) {
-      accessToken = null;
+      showStatus(
+          error.message || '获取个人信息失败。',
+          'error'
+      );
 
-      showLoginPanel();
-
-      console.warn('自动恢复登录失败：', error.message);
+      addActivity('更新个人信息失败', true);
     }
-  }
+  });
 
-  // 启动
-  initialize();
+  // 刷新登录状态
+  $('refresh-session')?.addEventListener(
+      'click',
+      async () => {
+        clearStatus();
+
+        try {
+          await refreshAndLoadUser();
+
+          showStatus('登录状态已刷新。', 'success');
+          addActivity('刷新登录状态成功');
+
+        } catch (error) {
+          showLogin();
+
+          showStatus(
+              error.message || '刷新登录状态失败，请重新登录。',
+              'error'
+          );
+
+          addActivity('刷新登录状态失败', true);
+        }
+      }
+  );
+
+  // 退出登录
+  $('logout')?.addEventListener('click', async () => {
+    clearStatus();
+
+    try {
+      await api('/auth/logout', {
+        method: 'POST'
+      });
+
+      showLogin();
+      showStatus('已退出登录。', 'success');
+      addActivity('退出登录成功');
+
+    } catch (error) {
+      showLogin();
+
+      showStatus(
+          error.message || '退出请求未成功，请稍后重试。',
+          'error'
+      );
+
+      addActivity('退出登录请求失败', true);
+    }
+  });
+
+  // 页面加载时恢复登录状态
+  (async () => {
+    try {
+      await loadCurrentUser();
+      addActivity('已恢复现有登录状态');
+
+    } catch (error) {
+      try {
+        await refreshAndLoadUser();
+
+        addActivity('已通过刷新令牌恢复登录状态');
+
+      } catch {
+        showLogin();
+      }
+    }
+  })();
 
 })();

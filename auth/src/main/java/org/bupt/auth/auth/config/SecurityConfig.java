@@ -29,34 +29,50 @@ public class SecurityConfig {
 
         return http
                 .csrf(csrf -> csrf.disable())
+
                 .exceptionHandling(errors -> errors
-                        .authenticationEntryPoint((request, response, exception) ->
-                                responseWriter.write(response, ErrorCode.UNAUTHORIZED))
-                        .accessDeniedHandler((request, response, exception) ->
-                                responseWriter.write(response, ErrorCode.FORBIDDEN)))
+                        .authenticationEntryPoint(
+                                (request, response, exception) ->
+                                        responseWriter.write(
+                                                response,
+                                                ErrorCode.UNAUTHORIZED
+                                        )
+                        )
+                        .accessDeniedHandler(
+                                (request, response, exception) ->
+                                        responseWriter.write(
+                                                response,
+                                                ErrorCode.FORBIDDEN
+                                        )
+                        )
+                )
+
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
                 )
+
                 .authorizeHttpRequests(auth -> auth
+                        // 仅允许登录和刷新接口未认证访问
                         .requestMatchers(
                                 "/",
                                 "/index.html",
                                 "/css/login.css",
                                 "/js/login.js",
                                 "/auth/login",
-                                "/auth/refresh",
-                                "/auth/logout"
+                                "/auth/refresh"
                         ).permitAll()
+
+                        // 其他所有请求都需要认证
                         .anyRequest().authenticated()
                 )
+
                 .addFilterBefore(
                         jwtAuthFilter,
                         UsernamePasswordAuthenticationFilter.class
                 )
+
                 .build();
     }
-
-
 }
