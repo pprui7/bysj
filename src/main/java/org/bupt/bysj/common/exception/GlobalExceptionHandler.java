@@ -1,0 +1,44 @@
+package org.bupt.bysj.common.exception;
+
+import org.bupt.bysj.common.response.R;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.validation.BindException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.ErrorResponse;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    @ExceptionHandler({org.springframework.data.redis.RedisConnectionFailureException.class,
+            org.springframework.dao.QueryTimeoutException.class})
+    public ResponseEntity<R<Void>> unavailable(Exception ex) { return response(ErrorCode.SERVICE_UNAVAILABLE); }
+
+    @ExceptionHandler(BusinessException.class)
+    public ResponseEntity<R<Void>> business(BusinessException ex) { return response(ex.code()); }
+
+    @ExceptionHandler({BindException.class, HttpMessageNotReadableException.class,
+            HandlerMethodValidationException.class, jakarta.validation.ConstraintViolationException.class})
+    public ResponseEntity<R<Void>> invalid(Exception ex) { return response(ErrorCode.BAD_REQUEST); }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<R<Void>> denied(AccessDeniedException ex) { return response(ErrorCode.FORBIDDEN); }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<R<Void>> unexpected(Exception ex) {
+        // Keep framework HTTP errors (404/405/415) while never returning internal exception details.
+        if (ex instanceof ErrorResponse error && error.getStatusCode().is4xxClientError()) {
+            return ResponseEntity.status(error.getStatusCode())
+                    .body(R.fail("HTTP_" + error.getStatusCode().value(), "请求无法处理"));
+        }
+        // Do not log exception messages: database binding failures may contain credentials.
+        org.slf4j.LoggerFactory.getLogger(getClass()).error("Unhandled exception type: {}", ex.getClass().getName());
+        return response(ErrorCode.INTERNAL_ERROR);
+    }
+
+    private ResponseEntity<R<Void>> response(ErrorCode code) {
+        return ResponseEntity.status(code.status()).body(R.fail(code.name(), code.message()));
+    }
+}

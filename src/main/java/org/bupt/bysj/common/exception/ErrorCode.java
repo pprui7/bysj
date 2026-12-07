@@ -1,0 +1,18 @@
+package org.bupt.bysj.common.exception;
+
+public enum ErrorCode {
+    BAD_REQUEST(400, "请求参数不合法"),
+    INVALID_CREDENTIALS(401, "账号或密码错误"),
+    UNAUTHORIZED(401, "登录已失效，请重新登录"),
+    FORBIDDEN(403, "没有访问权限"),
+    CSRF_INVALID(403, "请求校验失败，请重新获取CSRF令牌"),
+    OLD_PASSWORD_INVALID(400, "原密码错误"),
+    SERVICE_UNAVAILABLE(503, "认证服务暂时不可用，请稍后重试"),
+    INTERNAL_ERROR(500, "服务暂时不可用");
+
+    private final int status;
+    private final String message;
+    ErrorCode(int status, String message) { this.status = status; this.message = message; }
+    public int status() { return status; }
+    public String message() { return message; }
+}
