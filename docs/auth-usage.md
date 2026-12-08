@@ -1,5 +1,7 @@
 # 师生登录使用说明
 
+> 2026-12-08更新：前端已迁移到根目录 `frontend/` 下的独立Vue项目，原静态页和测试已删除。启动方式见[根目录README](../README.md)，当前认证契约与扩展方式见[前端开发说明](../frontend/README.md)。前端访问 http://localhost:5173/。当前源码的Cookie名为 `refreshToken`，退出需要Bearer Access，CSRF已关闭。**以下是迁移前的历史说明，不描述当前实现。**
+
 ## 当前版本（2026-12-08：HttpOnly Cookie + CSRF）
 
 以 `auth/` 模块代码为准。用户已确认 Refresh Token 使用 HttpOnly Cookie，并启用 CSRF 防护。本节替代此前双令牌同时由前端保存的描述；更早 `/api/auth` 设计保留为历史资料。

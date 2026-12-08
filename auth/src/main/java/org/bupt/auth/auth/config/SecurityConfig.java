@@ -56,10 +56,6 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // 仅允许登录和刷新接口未认证访问
                         .requestMatchers(
-                                "/",
-                                "/index.html",
-                                "/css/login.css",
-                                "/js/login.js",
                                 "/auth/login",
                                 "/auth/refresh"
                         ).permitAll()

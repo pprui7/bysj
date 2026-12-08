@@ -10,6 +10,7 @@ import org.bupt.auth.user.entity.User;
 import org.bupt.auth.user.service.UserService;
 
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -19,19 +20,23 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
-import org.springframework.security.oauth2.jwt.JwtException;
-
 import java.time.Duration;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
 
+    private static final String REFRESH_COOKIE = "refreshToken";
+
+    private static final Duration REFRESH_TTL =
+            Duration.ofDays(7);
+
     private final UserService userService;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${app.cookie.secure:false}")
+    @Value("${auth.cookie.secure:true}")
     private boolean cookieSecure;
 
     public AuthController(
@@ -44,38 +49,18 @@ public class AuthController {
         this.passwordEncoder = passwordEncoder;
     }
 
-    // 设置 Access Token Cookie
-    private void setAccessCookie(
-            HttpServletResponse response,
-            String token) {
-
-        ResponseCookie cookie = ResponseCookie
-                .from("accessToken", token)
-                .httpOnly(true)
-                .secure(cookieSecure)
-                .path("/")
-                .sameSite("Lax")
-                .maxAge(Duration.ofMinutes(15))
-                .build();
-
-        response.addHeader(
-                HttpHeaders.SET_COOKIE,
-                cookie.toString()
-        );
-    }
-
-    // 设置 Refresh Token Cookie
+    // 创建持久化 HttpOnly Cookie
     private void setRefreshCookie(
             HttpServletResponse response,
-            String token) {
+            String refreshToken) {
 
         ResponseCookie cookie = ResponseCookie
-                .from("refreshToken", token)
+                .from(REFRESH_COOKIE, refreshToken)
                 .httpOnly(true)
                 .secure(cookieSecure)
-                .path("/auth")
                 .sameSite("Lax")
-                .maxAge(Duration.ofDays(7))
+                .path("/auth")
+                .maxAge(REFRESH_TTL)
                 .build();
 
         response.addHeader(
@@ -84,41 +69,28 @@ public class AuthController {
         );
     }
 
-    // 清除 Cookie
-    private void clearCookies(HttpServletResponse response) {
+    // 清除 Refresh Token Cookie
+    private void clearRefreshCookie(
+            HttpServletResponse response) {
 
-        ResponseCookie accessCookie = ResponseCookie
-                .from("accessToken", "")
+        ResponseCookie cookie = ResponseCookie
+                .from(REFRESH_COOKIE, "")
                 .httpOnly(true)
                 .secure(cookieSecure)
-                .path("/")
                 .sameSite("Lax")
-                .maxAge(Duration.ZERO)
-                .build();
-
-        ResponseCookie refreshCookie = ResponseCookie
-                .from("refreshToken", "")
-                .httpOnly(true)
-                .secure(cookieSecure)
                 .path("/auth")
-                .sameSite("Lax")
                 .maxAge(Duration.ZERO)
                 .build();
 
         response.addHeader(
                 HttpHeaders.SET_COOKIE,
-                accessCookie.toString()
-        );
-
-        response.addHeader(
-                HttpHeaders.SET_COOKIE,
-                refreshCookie.toString()
+                cookie.toString()
         );
     }
 
     // 登录
     @PostMapping("/login")
-    public R<Void> login(
+    public R<Map<String, String>> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletResponse response) {
 
@@ -143,47 +115,54 @@ public class AuthController {
 
         LoginResponse tokens = jwtService.login(user);
 
-        setAccessCookie(response, tokens.accessToken());
-        setRefreshCookie(response, tokens.refreshToken());
+        // Refresh Token 只放 Cookie
+        setRefreshCookie(
+                response,
+                tokens.refreshToken()
+        );
 
-        // Token 不再通过 JSON 返回
-        return R.ok();
+        // 响应体只返回 Access Token
+        return R.ok(Map.of(
+                "accessToken",
+                tokens.accessToken()
+        ));
     }
 
-    // 刷新 Token
+    // 刷新双 Token
     @PostMapping("/refresh")
-    public R<Void> refresh(
+    public R<Map<String, String>> refresh(
             @CookieValue(
-                    name = "refreshToken",
+                    name = REFRESH_COOKIE,
                     required = false
             ) String refreshToken,
             HttpServletResponse response) {
 
         if (refreshToken == null || refreshToken.isBlank()) {
-            clearCookies(response);
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            throw new BusinessException(
+                    ErrorCode.UNAUTHORIZED
+            );
         }
 
-        try {
-            LoginResponse tokens = jwtService.refresh(refreshToken);
+        LoginResponse tokens = jwtService.refresh(refreshToken);
 
-            // 更新两个 Cookie
-            setAccessCookie(response, tokens.accessToken());
-            setRefreshCookie(response, tokens.refreshToken());
+        // 更新持久化 Cookie
+        setRefreshCookie(
+                response,
+                tokens.refreshToken()
+        );
 
-            return R.ok();
-
-        } catch (JwtException | IllegalArgumentException exception) {
-            clearCookies(response);
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
+        // 只返回新的 Access Token
+        return R.ok(Map.of(
+                "accessToken",
+                tokens.accessToken()
+        ));
     }
 
     // 退出登录
     @PostMapping("/logout")
     public R<Void> logout(
             @CookieValue(
-                    name = "refreshToken",
+                    name = REFRESH_COOKIE,
                     required = false
             ) String refreshToken,
             HttpServletResponse response) {
@@ -192,16 +171,14 @@ public class AuthController {
             if (refreshToken != null && !refreshToken.isBlank()) {
                 jwtService.logout(refreshToken);
             }
-        } catch (JwtException | IllegalArgumentException ignored) {
-            // Token 已失效时仍然清除浏览器 Cookie
         } finally {
-            clearCookies(response);
+            clearRefreshCookie(response);
         }
 
         return R.ok();
     }
 
-    // 获取当前用户信息
+    // 获取用户信息
     @GetMapping("/info")
     public R<User> getInfo(
             @AuthenticationPrincipal String userId) {

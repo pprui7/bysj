@@ -2,6 +2,11 @@ HELP.md
 target/
 .env
 .env.*
+!.env.example
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+.tmp/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/

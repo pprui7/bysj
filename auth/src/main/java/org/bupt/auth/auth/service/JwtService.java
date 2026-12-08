@@ -13,7 +13,6 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -36,10 +35,33 @@ public class JwtService {
 
     private static final String REDIS_PREFIX = "refresh:";
 
-    // 原子比较旧 Token，并替换成新 Token
-    private static final DefaultRedisScript<Long> ROTATE_SCRIPT =
+    // 创建会话和设置 TTL 必须一起完成，避免留下永不过期的会话。
+    private static final DefaultRedisScript<Long> CREATE_SCRIPT =
+            new DefaultRedisScript<>("""
+            if redis.call('EXISTS', KEYS[1]) == 1 then
+                return 0
+            end
+
+            redis.call('HSET', KEYS[1], 'token', ARGV[1], 'userId', ARGV[2])
+            redis.call('PEXPIRE', KEYS[1], ARGV[3])
+            return 1
+        """, Long.class);
+
+    // 仅允许当前 Refresh Token 读取会话身份，检查和读取不可分离。
+    private static final DefaultRedisScript<String> READ_REFRESH_SCRIPT =
             new DefaultRedisScript<>("""
             if redis.call('HGET', KEYS[1], 'token') ~= ARGV[1] then
+                return nil
+            end
+
+            return redis.call('HGET', KEYS[1], 'userId')
+        """, String.class);
+
+    // 数据库查询在 Redis 之外；提交轮换时再次核对 Token 和用户身份。
+    private static final DefaultRedisScript<Long> ROTATE_SCRIPT =
+            new DefaultRedisScript<>("""
+            if redis.call('HGET', KEYS[1], 'token') ~= ARGV[1]
+                or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[4] then
                 return 0
             end
 
@@ -47,6 +69,16 @@ public class JwtService {
             redis.call('PEXPIRE', KEYS[1], ARGV[3])
 
             return 1
+        """, Long.class);
+
+    // 比较和删除在同一个脚本中，避免误删并发刷新后的会话。
+    private static final DefaultRedisScript<Long> LOGOUT_SCRIPT =
+            new DefaultRedisScript<>("""
+            if redis.call('HGET', KEYS[1], 'token') ~= ARGV[1] then
+                return 0
+            end
+
+            return redis.call('DEL', KEYS[1])
         """, Long.class);
 
     public JwtService(
@@ -106,6 +138,7 @@ public class JwtService {
                 .audience(List.of(audience))
                 .issuedAt(now)
                 .expiresAt(now.plus(refreshTtl))
+                .id(UUID.randomUUID().toString())
                 .claim("sid", sid)
                 .claim("token_use", "refresh")
                 .build();
@@ -131,12 +164,17 @@ public class JwtService {
 
         String key = REDIS_PREFIX + sid;
 
-        redis.opsForHash().putAll(key, Map.of(
-                "token", refreshToken,
-                "userId", user.getId().toString()
-        ));
+        Long result = redis.execute(
+                CREATE_SCRIPT,
+                List.of(key),
+                refreshToken,
+                user.getId().toString(),
+                String.valueOf(refreshTtl.toMillis())
+        );
 
-        redis.expire(key, refreshTtl);
+        if (!Long.valueOf(1).equals(result)) {
+            throw new IllegalStateException("无法创建登录会话");
+        }
 
         return new LoginResponse(
                 accessToken,
@@ -161,9 +199,12 @@ public class JwtService {
 
         String key = REDIS_PREFIX + sid;
 
-        // 查询 Redis
-        String userId = (String) redis.opsForHash()
-                .get(key, "userId");
+        // 原子校验当前令牌并读取用户 ID；不提前消费令牌。
+        String userId = redis.execute(
+                READ_REFRESH_SCRIPT,
+                List.of(key),
+                oldToken
+        );
 
         if (userId == null) {
             throw new JwtException("Refresh Token 已失效");
@@ -187,7 +228,8 @@ public class JwtService {
                 List.of(key),
                 oldToken,
                 newRefreshToken,
-                String.valueOf(refreshTtl.toMillis())
+                String.valueOf(refreshTtl.toMillis()),
+                userId
         );
 
         if (!Long.valueOf(1).equals(result)) {
@@ -212,7 +254,8 @@ public class JwtService {
 
         String sid = jwt.getClaimAsString("sid");
 
-        if (sid == null || !Boolean.TRUE.equals(
+        // EXISTS 是单条 Redis 命令，本身已是原子操作。
+        if (sid == null || sid.isBlank() || !Boolean.TRUE.equals(
                 redis.hasKey(REDIS_PREFIX + sid))) {
             throw new JwtException("登录会话已失效");
         }
@@ -236,12 +279,7 @@ public class JwtService {
 
         String key = REDIS_PREFIX + sid;
 
-        // 只删除与当前 Token 匹配的会话
-        String storedToken = (String) redis.opsForHash()
-                .get(key, "token");
-
-        if (refreshToken.equals(storedToken)) {
-            redis.delete(key);
-        }
+        // 只删除与当前 Token 匹配的会话；已轮换或已删除时保持幂等。
+        redis.execute(LOGOUT_SCRIPT, List.of(key), refreshToken);
     }
 }

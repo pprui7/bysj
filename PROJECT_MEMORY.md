@@ -205,3 +205,26 @@
 - 与本次轮换流程相关的修复：Refresh JWT加入随机jti，避免同一秒内生成完全相同的刷新令牌，使Redis原子比较轮换可区分前后令牌。
 - 本地当前是HTTP服务，application.properties的auth.cookie-secure默认false以便手动测试；HTTPS部署设置AUTH_COOKIE_SECURE=true。Controller/Security配置缺省仍为true，HttpOnly始终启用。保留用户数据库/Redis配置与账号数据，本轮未操作业务服务或业务数据库。
 - 验证：29项Java隔离测试、13项JavaScript测试通过，Maven package成功。覆盖真实Security/CSRF过滤链、Cookie与请求头配对、Cookie属性、JSON不泄露refresh、失败不覆盖Cookie、退出清除、HTTP本地配置、JWT签发和jti唯一性、页面自动恢复与CSRF请求；数据库使用H2、Redis/UserService使用mock。需用户重启当前应用、Ctrl+F5后自行验证真实环境，见docs/login-manual-test.md。
+
+## 16. 2026-12-08 JwtService Redis 原子操作
+
+- 用户要求“jwtService中的redis都替换成原子操作”，随后要求“先写代码，最后一起测试”。本轮修改范围为 JwtService 与对应测试。
+- 当前源码观察：本轮开始时 CSRF 已关闭，Cookie 名为 refreshToken，Refresh JWT 不含 jti；前端退出不带 Access，但后端退出要求认证。以上是既有代码状态，与第15节历史记录不同，不代表本轮新增要求或已修复内容。
+- 已实现：保留 refresh:{sid} Hash 的 token/userId 结构。登录用 Lua 原子创建会话并设置7天TTL，已有同名键时拒绝覆盖；刷新用 Lua 原子校验当前令牌并读取 userId，再查询数据库，最后用 Lua 再次比较令牌与 userId、替换令牌并续期；退出用 Lua 比较令牌后删除。
+- Access 校验的 EXISTS 单命令本身已是原子操作，保留原生调用。Redis脚本保证各段Redis操作不被其他请求穿插，不把数据库查询、JWT签发或HTTP响应变成跨系统事务。
+- 已实现：Refresh JWT新增随机jti，确保同一秒内轮换仍产生不同令牌，旧令牌重放和同一令牌并发刷新仅允许一次成功；保留旧令牌退出不撤销已轮换会话的现有语义。
+- 新增 JwtServiceRedisTests 共13项真实Redis隔离回归，覆盖会话与TTL同时可见、8并发刷新仅1成功、同秒令牌唯一性及重放拒绝、续期、数据库异常不消费令牌、查询期间会话删除或用户ID变更、退出与刷新竞争、不同登录隔离等。测试自动启动随机端口Redis，设置 REDIS_SERVER 指定可执行文件（未设置则从PATH查找），结束时停止临时进程；不使用业务数据库或Redis。
+- 验证：13项Redis回归和3项应用隔离测试通过，使用指定测试集的 Maven package 成功；只读独立审查未发现实质问题。复现命令：设置 REDIS_SERVER 后运行 `mvn -f auth/pom.xml -Dtest=JwtServiceRedisTests,AuthApplicationTests package`。
+- 全量测试本轮为41项，17失败、1报错；失败/报错测试名称与修改前基线的18项完全一致，均在原 AuthResponseTests 中，主要来自测试仍依赖旧版CSRF接口。未将全量测试记录为通过，也未为通过旧测试而扩展本轮修改范围。
+
+## 17. 2026-12-08 独立 Vue 平台前端
+
+- 用户要求“删除所有的测试和前端页面。然后用vue写一个前端页面，放在根目录下，这是整个项目的前端，不止包含登录功能，要求能兼容后续的接口”。本轮据此移除旧静态HTML/CSS/JS、auth/src/test全部源码及资源、两个pom的测试依赖、旧手动测试说明与演示账号SQL、旧构建产物；未删除数据库中的账号。
+- 已建立根目录 frontend/，与 auth/ 同级；技术为 Vue 3、TypeScript、Vite 6、Pinia、Vue Router。项目界面名“知序”是本轮前端设计命名，不改变毕业设计正式题目。前端默认5173，开发代理/auth和/api到8000，不再由Spring Boot托管页面。
+- 已实现前端：登录、Cookie恢复、个人资料、携带Access退出、字符串/数字R响应处理、401仅刷新重试一次、超时/取消、FormData及下载基础请求、站内回跳、角色路由守卫、Web Locks认证串行化、BroadcastChannel账号事件、跨账号旧请求隔离。Access仅存内存。
+- 已建立平台页面与导航：工作台、知识探索、章节练习、课程问答、课后作业、实验报告、学习反馈；教师可见资源管理、题目管理、评分复核、学情统计。业务接口尚不存在，对应页面是明确空状态，未实现答题判分、上传评分或知识图谱等后端功能，也不伪造学习成绩或AI回复。
+- 后续端点集中在 frontend/src/api/endpoints.ts，领域DTO适配在 api/platform.ts，未配置端点不发送请求。分页与问答字段只是前端适配约定，具体后端仍需确认；角色守卫不能替代后端鉴权。
+- 当前后端CSRF仍关闭，前端可选VITE_CSRF_ENDPOINT仅供后续后端启用后接入。当前Controller读取auth.cookie.secure而配置文件为auth.cookie-secure，本轮未修改该业务配置；HTTP本地启动应传 --auth.cookie.secure=false，HTTPS使用true。
+- 验证：npm run build通过（包含vue-tsc类型检查），auth模块Maven package通过且输出No tests to run；独立只读审查提出的账号切换竞态已修正后重新构建通过。未新增测试套件，未调用真实业务数据库/API进行自动联调。
+- 浏览器检查被自动审批拦截，原因是连接器需要本地地址授权。用户明确回复“先交付代码，我自行查看”，据此停止浏览器检查，关闭临时Vite和隔离响应服务；不能把本轮记录为浏览器视觉或真实接口联调通过。
+- 启动与扩展文档为根目录README.md和frontend/README.md，旧docs/auth-usage.md已标注历史状态。依赖已安装并生成package-lock.json，后续从frontend执行npm run dev即可。
