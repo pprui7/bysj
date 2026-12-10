@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.bupt.practice.mapper.PracticeSubmissionMapper">
+    <resultMap id="ranking" type="org.bupt.practice.vo.PracticeRankingView">
+        <result property="rank" column="rank"/>
+        <result property="displayName" column="display_name"/>
+        <result property="score" column="total_score"/>
+        <result property="isMe" column="is_me"/>
+        <result property="submissionId" column="submission_id"/>
+    </resultMap>
+    <resultMap id="chapterAccuracy" type="org.bupt.practice.vo.PracticeStatisticsView$ChapterAccuracy">
+        <result property="chapterNo" column="chapter_no"/>
+        <result property="correctCount" column="correct_count"/>
+        <result property="attemptCount" column="attempt_count"/>
+    </resultMap>
+    <resultMap id="scoreBucket" type="org.bupt.practice.vo.PracticeStatisticsView$ScoreBucket">
+        <result property="bucket" column="bucket"/>
+        <result property="studentCount" column="student_count"/>
+    </resultMap>
+    <resultMap id="wrongQuestion" type="org.bupt.practice.vo.PracticeStatisticsView$WrongQuestion">
+        <result property="practiceQuestionId" column="practice_question_id"/>
+        <result property="wrongCount" column="wrong_count"/>
+    </resultMap>
+
+    <!-- Include all student accounts; unsubmitted students share the last rank. -->
+    <select id="selectRankingPage" resultMap="ranking">
+        SELECT ranked.rank, ranked.submission_id,
+               COALESCE(NULLIF(BTRIM(ranked.real_name), ''), '学生') AS display_name,
+               ranked.total_score, (ranked.student_id = #{userId}) AS is_me
+        FROM (
+            SELECT u.id AS student_id, u.real_name, s.total_score, s.submitted_at,
+                   s.id AS submission_id,
+                   RANK() OVER (ORDER BY (s.id IS NULL), s.total_score DESC NULLS LAST) AS rank
+            FROM cskg.users u
+            LEFT JOIN cskg.practice_submission s
+                ON s.student_id = u.id AND s.practice_id = #{practiceId}
+            WHERE u.role = 'STUDENT'
+        ) ranked
+        ORDER BY ranked.rank, ranked.submitted_at NULLS LAST,
+                 ranked.submission_id NULLS LAST, ranked.student_id
+    </select>
+
+    <select id="selectChapterAccuracy" resultMap="chapterAccuracy">
+        SELECT e.chapter_no,
+               COUNT(s.id) FILTER (WHERE a.is_correct) AS correct_count,
+               COUNT(s.id) AS attempt_count
+        FROM cskg.practice_question pq
+        JOIN cskg.exercise e ON e.id = pq.exercise_id
+        LEFT JOIN cskg.practice_answer a ON a.practice_question_id = pq.id
+        LEFT JOIN cskg.practice_submission s
+            ON s.id = a.submission_id AND s.practice_id = #{practiceId}
+        WHERE pq.practice_id = #{practiceId}
+        GROUP BY e.chapter_no
+        ORDER BY e.chapter_no
+    </select>
+
+    <select id="selectScoreBuckets" resultMap="scoreBucket">
+        SELECT GREATEST(0, LEAST(4, FLOOR(s.total_score * 5 / p.total_score)::integer)) AS bucket,
+               COUNT(*) AS student_count
+        FROM cskg.practice_submission s
+        JOIN cskg.practice p ON p.id = s.practice_id
+        WHERE s.practice_id = #{practiceId}
+        GROUP BY 1
+        ORDER BY 1
+    </select>
+
+    <select id="selectWrongTop5" resultMap="wrongQuestion">
+        SELECT a.practice_question_id, COUNT(*) AS wrong_count
+        FROM cskg.practice_answer a
+        JOIN cskg.practice_submission s ON s.id = a.submission_id
+        WHERE s.practice_id = #{practiceId} AND NOT a.is_correct
+        GROUP BY a.practice_question_id
+        ORDER BY wrong_count DESC, a.practice_question_id
+        LIMIT 5
+    </select>
+</mapper>

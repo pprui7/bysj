@@ -2,8 +2,8 @@ package org.bupt.auth.user.service;
 
 import org.bupt.auth.user.entity.User;
 import org.bupt.auth.user.repository.UserRepository;
-import org.bupt.auth.common.exception.BusinessException;
-import org.bupt.auth.common.exception.ErrorCode;
+import org.bupt.common.exception.BusinessException;
+import org.bupt.common.exception.ErrorCode;
 import org.springframework.stereotype.Service;
 
 @Service

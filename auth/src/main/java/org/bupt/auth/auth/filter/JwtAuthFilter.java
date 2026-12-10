@@ -2,8 +2,8 @@
 package org.bupt.auth.auth.filter;
 
 import org.bupt.auth.auth.service.JwtService;
-import org.bupt.auth.common.exception.ErrorCode;
-import org.bupt.auth.common.response.JsonResponseWriter;
+import org.bupt.common.exception.ErrorCode;
+import org.bupt.common.response.JsonResponseWriter;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import jakarta.servlet.*;

@@ -1,8 +1,8 @@
 package org.bupt.auth.auth.config;
 
 import org.bupt.auth.auth.filter.JwtAuthFilter;
-import org.bupt.auth.common.exception.ErrorCode;
-import org.bupt.auth.common.response.JsonResponseWriter;
+import org.bupt.common.exception.ErrorCode;
+import org.bupt.common.response.JsonResponseWriter;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

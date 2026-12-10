@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.bupt.practice.mapper.PracticeQuestionMapper">
+    <resultMap id="question" type="org.bupt.practice.entity.PracticeQuestion">
+        <id property="id" column="id"/>
+        <result property="practiceId" column="practice_id"/>
+        <result property="exerciseId" column="exercise_id"/>
+        <result property="score" column="score"/>
+        <association property="exercise" javaType="org.bupt.practice.entity.Exercise">
+            <id property="id" column="exercise_id"/>
+            <result property="chapterNo" column="chapter_no"/>
+            <result property="sectionId" column="section_id"/>
+            <result property="sectionName" column="section_name"/>
+            <result property="questionNo" column="question_no"/>
+            <result property="questionType" column="question_type"/>
+            <result property="knowledgePoint" column="knowledge_point"/>
+            <result property="stem" column="stem"/>
+            <result property="optionA" column="option_a"/>
+            <result property="optionB" column="option_b"/>
+            <result property="optionC" column="option_c"/>
+            <result property="optionD" column="option_d"/>
+            <result property="answer" column="answer"/>
+        </association>
+    </resultMap>
+
+    <insert id="insertQuestions">
+        INSERT INTO cskg.practice_question (practice_id, exercise_id, score)
+        VALUES
+        <foreach collection="questions" item="question" separator=",">
+            (#{question.practiceId}, #{question.exerciseId}, #{question.score})
+        </foreach>
+    </insert>
+
+    <select id="selectByPracticeId" resultMap="question">
+        SELECT pq.id, pq.practice_id, pq.exercise_id, pq.score,
+               e.chapter_no, e.section_id, s.section_name, e.question_no, e.question_type,
+               e.knowledge_point, e.stem, e.option_a, e.option_b, e.option_c, e.option_d, e.answer
+        FROM cskg.practice_question pq
+        JOIN cskg.exercise e ON e.id = pq.exercise_id
+        LEFT JOIN section s ON s.id = e.section_id
+        WHERE pq.practice_id = #{practiceId}
+        ORDER BY e.chapter_no, e.question_no, e.id
+    </select>
+</mapper>

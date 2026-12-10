@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.bupt.practice.mapper.PracticeMapper">
+    <resultMap id="summary" type="org.bupt.practice.vo.PracticeSummaryView">
+        <id property="id" column="id"/>
+        <result property="title" column="title"/>
+        <result property="description" column="description"/>
+        <result property="selectionMode" column="selection_mode"/>
+        <result property="practiceType" column="pratice_type"/>
+        <result property="chapterNos" column="chapter_nos" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+        <result property="publisherId" column="publisher_id"/>
+        <result property="questionCount" column="question_count"/>
+        <result property="totalScore" column="total_score"/>
+        <result property="publishedAt" column="published_at"/>
+        <result property="deadline" column="deadline"/>
+        <result property="submitted" column="submitted"/>
+        <result property="myScore" column="my_score"/>
+    </resultMap>
+
+    <insert id="insertPractice" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO cskg.practice
+            (title, description, selection_mode, pratice_type, chapter_nos, publisher_id,
+             question_count, total_score, published_at, deadline)
+        VALUES (#{title}, #{description}, #{selectionMode}, #{practiceType},
+                #{chapterNos,typeHandler=org.apache.ibatis.type.ArrayTypeHandler,jdbcType=ARRAY},
+                #{publisherId}, #{questionCount}, #{totalScore}, #{publishedAt}, #{deadline})
+    </insert>
+
+    <sql id="summaryQuery">
+        SELECT p.id, p.title, p.description, p.selection_mode,
+               COALESCE(p.pratice_type, 1) AS pratice_type, p.chapter_nos,
+               p.publisher_id, p.question_count, p.total_score, p.published_at, p.deadline,
+        <choose>
+            <when test="studentId != null">
+                (s.id IS NOT NULL) AS submitted, s.total_score AS my_score
+            </when>
+            <otherwise>
+                NULL::boolean AS submitted, NULL::numeric AS my_score
+            </otherwise>
+        </choose>
+        FROM cskg.practice p
+        <if test="studentId != null">
+            LEFT JOIN cskg.practice_submission s
+                ON s.practice_id = p.id AND s.student_id = #{studentId}
+        </if>
+    </sql>
+
+    <select id="selectSummaryPage" resultMap="summary">
+        <include refid="summaryQuery"/>
+        WHERE COALESCE(p.pratice_type, 1) = #{practiceType}
+        <if test="practiceType == 0">
+            AND p.publisher_id = #{studentId}
+        </if>
+        ORDER BY p.published_at DESC, p.id DESC
+    </select>
+
+    <select id="selectSummary" resultMap="summary">
+        <include refid="summaryQuery"/>
+        WHERE p.id = #{id}
+    </select>
+</mapper>

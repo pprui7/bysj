@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.bupt.practice.mapper.PracticeAnswerMapper">
+    <resultMap id="answer" type="org.bupt.practice.entity.PracticeAnswer">
+        <id property="id" column="id"/>
+        <result property="submissionId" column="submission_id"/>
+        <result property="practiceQuestionId" column="practice_question_id"/>
+        <result property="answer" column="answer"/>
+        <result property="correctAnswer" column="correct_answer"/>
+        <result property="correct" column="is_correct"/>
+        <result property="score" column="score"/>
+    </resultMap>
+
+    <insert id="insertAnswers">
+        INSERT INTO cskg.practice_answer
+            (submission_id, practice_question_id, answer, is_correct, score, correct_answer)
+        VALUES
+        <foreach collection="answers" item="item" separator=",">
+            (#{item.submissionId}, #{item.practiceQuestionId}, #{item.answer,jdbcType=VARCHAR},
+             #{item.correct}, #{item.score}, #{item.correctAnswer})
+        </foreach>
+    </insert>
+
+    <select id="selectBySubmissionId" resultMap="answer">
+        SELECT id, submission_id, practice_question_id, answer, is_correct, score, correct_answer
+        FROM cskg.practice_answer
+        WHERE submission_id = #{submissionId}
+        ORDER BY practice_question_id
+    </select>
+</mapper>
