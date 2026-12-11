@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.bupt.kgraph.mapper.KnowledgeGraphMapper">
+    <resultMap id="knowledgePoint" type="org.bupt.kgraph.dto.KnowledgePointView">
+        <constructor>
+            <idArg column="id" javaType="java.lang.Integer"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="chapter_id" javaType="java.lang.Integer"/>
+            <arg column="chapter_name" javaType="java.lang.String"/>
+            <arg column="section_id" javaType="java.lang.Integer"/>
+            <arg column="section_name" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="graphNode" type="org.bupt.kgraph.dto.GraphNode">
+        <constructor>
+            <idArg column="id" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="node_type" javaType="java.lang.String"/>
+            <arg column="chapter_id" javaType="java.lang.Integer"/>
+            <arg column="chapter_name" javaType="java.lang.String"/>
+            <arg column="section_id" javaType="java.lang.Integer"/>
+            <arg column="section_name" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="relationEdge" type="org.bupt.kgraph.dto.KnowledgeRelationEdge">
+        <constructor>
+            <idArg column="id" javaType="java.lang.Long"/>
+            <arg column="source_id" javaType="java.lang.Integer"/>
+            <arg column="target_id" javaType="java.lang.Integer"/>
+            <arg column="type" javaType="java.lang.Integer"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectAllNodes" resultMap="graphNode">
+        SELECT 'C:' || c.id AS id, c.chapter_name AS name, 'CHAPTER' AS node_type,
+               c.id AS chapter_id, c.chapter_name, NULL AS section_id, NULL AS section_name
+        FROM cskg.chapter c
+        UNION ALL
+        SELECT 'S:' || s.id, s.section_name, 'SECTION', c.id, c.chapter_name, s.id, s.section_name
+        FROM cskg.section s JOIN cskg.chapter c ON c.id = s.chapter_id
+        UNION ALL
+        SELECT 'K:' || kp.id, kp.knowledge_point_name, 'KNOWLEDGE_POINT',
+               c.id, c.chapter_name, s.id, s.section_name
+        FROM cskg.knowledge_point kp
+        JOIN cskg.section s ON s.id = kp.section_id AND s.chapter_id = kp.chapter_id
+        JOIN cskg.chapter c ON c.id = kp.chapter_id
+        ORDER BY id
+    </select>
+
+    <select id="selectAllRelations" resultMap="relationEdge">
+        SELECT id, source_id, target_id, type
+        FROM cskg.knowledge_point_relation
+        ORDER BY type, source_id, target_id
+    </select>
+
+    <select id="selectChapterNodes" resultMap="graphNode">
+        SELECT 'C:' || c.id AS id, c.chapter_name AS name, 'CHAPTER' AS node_type,
+               c.id AS chapter_id, c.chapter_name, NULL AS section_id, NULL AS section_name
+        FROM cskg.chapter c WHERE c.id = #{chapterId}
+        UNION ALL
+        SELECT 'S:' || s.id, s.section_name, 'SECTION', c.id, c.chapter_name, s.id, s.section_name
+        FROM cskg.section s JOIN cskg.chapter c ON c.id = s.chapter_id
+        WHERE c.id = #{chapterId}
+        UNION ALL
+        SELECT 'K:' || kp.id, kp.knowledge_point_name, 'KNOWLEDGE_POINT',
+               c.id, c.chapter_name, s.id, s.section_name
+        FROM cskg.knowledge_point kp
+        JOIN cskg.section s ON s.id = kp.section_id AND s.chapter_id = kp.chapter_id
+        JOIN cskg.chapter c ON c.id = kp.chapter_id
+        WHERE c.id = #{chapterId}
+        ORDER BY id
+    </select>
+
+    <select id="selectChapterRelations" resultMap="relationEdge">
+        SELECT r.id, r.source_id, r.target_id, r.type
+        FROM cskg.knowledge_point_relation r
+        JOIN cskg.knowledge_point source ON source.id = r.source_id
+        JOIN cskg.knowledge_point target ON target.id = r.target_id
+        WHERE source.chapter_id = #{chapterId} AND target.chapter_id = #{chapterId}
+        ORDER BY r.type, r.source_id, r.target_id
+    </select>
+
+    <sql id="pointProjection">
+        SELECT kp.id, kp.knowledge_point_name AS name, c.id AS chapter_id,
+               c.chapter_name, s.id AS section_id, s.section_name
+        FROM cskg.knowledge_point kp
+        JOIN cskg.chapter c ON c.id = kp.chapter_id
+        JOIN cskg.section s ON s.id = kp.section_id AND s.chapter_id = kp.chapter_id
+    </sql>
+
+    <select id="selectKnowledgePoint" resultMap="knowledgePoint">
+        <include refid="pointProjection"/>
+        WHERE kp.id = #{id}
+    </select>
+
+    <resultMap id="courseSourcePage" type="org.bupt.kgraph.dto.CourseSourcePage">
+        <constructor>
+            <arg column="source_file" javaType="java.lang.String"/>
+            <arg column="page" javaType="java.lang.Integer"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectCourseSourcePages" resultMap="courseSourcePage">
+        SELECT DISTINCT cc.source_file, cc.page
+        FROM cskg.course_chunks cc
+        WHERE cc.knowledge_point_id = #{knowledgePointId}
+          AND cc.source_file IS NOT NULL AND BTRIM(cc.source_file) &lt;&gt; ''
+        ORDER BY cc.source_file, cc.page
+    </select>
+
+    <select id="selectPrerequisites" resultMap="knowledgePoint">
+        <include refid="pointProjection"/>
+        JOIN cskg.knowledge_point_relation r ON r.source_id = kp.id AND r.type = 0
+        WHERE r.target_id = #{id}
+        ORDER BY kp.id
+    </select>
+
+    <select id="selectSuccessors" resultMap="knowledgePoint">
+        <include refid="pointProjection"/>
+        JOIN cskg.knowledge_point_relation r ON r.target_id = kp.id AND r.type = 0
+        WHERE r.source_id = #{id}
+        ORDER BY kp.id
+    </select>
+
+    <select id="selectRelated" resultMap="knowledgePoint">
+        <include refid="pointProjection"/>
+        JOIN cskg.knowledge_point_relation r ON r.type = 1
+         AND (r.source_id = kp.id OR r.target_id = kp.id)
+        WHERE (r.source_id = #{id} AND kp.id = r.target_id)
+           OR (r.target_id = #{id} AND kp.id = r.source_id)
+        ORDER BY kp.id
+    </select>
+
+    <select id="searchKnowledgePoints" resultMap="knowledgePoint">
+        <include refid="pointProjection"/>
+        WHERE kp.knowledge_point_name ILIKE '%' || #{keyword} || '%'
+        <if test="chapterId != null">AND c.id = #{chapterId}</if>
+        ORDER BY c.id, s.id, kp.id
+        LIMIT 100
+    </select>
+
+    <select id="selectAdjacentIds" resultType="int">
+        SELECT DISTINCT CASE WHEN r.source_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            THEN r.target_id ELSE r.source_id END AS id
+        FROM cskg.knowledge_point_relation r
+        WHERE r.source_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+           OR r.target_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+    </select>
+
+    <select id="selectPointsByIds" resultMap="knowledgePoint">
+        <include refid="pointProjection"/>
+        WHERE kp.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY c.id, s.id, kp.id
+    </select>
+
+    <select id="selectRelationsBetween" resultMap="relationEdge">
+        SELECT r.id, r.source_id, r.target_id, r.type
+        FROM cskg.knowledge_point_relation r
+        WHERE r.source_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+          AND r.target_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY r.type, r.source_id, r.target_id
+    </select>
+</mapper>
