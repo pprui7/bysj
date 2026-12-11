@@ -2,6 +2,7 @@
 export const endpoints = {
   exercises: '/api/exercises',
   practices: '/api/practices',
+  knowledgeGraph: '/api/knowledge-graph',
   auth: {
     login: '/auth/login',
     refresh: '/auth/refresh',

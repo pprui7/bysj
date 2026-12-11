@@ -39,9 +39,9 @@ void filters.load()
   <div>
     <div class="page-heading"><div><p class="eyebrow">STUDENT / REVIEW</p><h1>我的错题</h1></div><RouterLink class="button secondary" to="/student/practices">返回章节练习</RouterLink></div>
     <section class="wrong-filters" aria-label="错题筛选">
-      <label class="form-field"><span>章</span><select v-model.number="chapterNo" class="form-input"><option :value="0">全部章节</option><option v-for="chapter in chapters" :key="chapter.chapterNo" :value="chapter.chapterNo">{{ chapter.chapterName }}</option></select></label>
-      <label class="form-field"><span>节</span><select v-model.number="sectionId" class="form-input" :disabled="!chapterNo"><option :value="0">全部节</option><option v-for="section in sections" :key="section.sectionId" :value="section.sectionId">{{ section.sectionName }}</option></select></label>
-      <label class="form-field"><span>知识点</span><select v-model.number="knowledgePointId" class="form-input" :disabled="!sectionId"><option :value="0">全部知识点</option><option v-for="point in points" :key="point.knowledgePointId" :value="point.knowledgePointId">{{ point.knowledgePointName }}</option></select></label>
+      <label class="form-field"><span>章</span><select v-model.number="chapterNo" class="form-input"><option :value="0">全部章节</option><option v-for="chapter in chapters" :key="String(chapter.chapterNo ?? chapter.chapterName)" :value="chapter.chapterNo">{{ chapter.chapterName }}</option></select></label>
+      <label class="form-field"><span>节</span><select v-model.number="sectionId" class="form-input" :disabled="!chapterNo"><option :value="0">全部节</option><option v-for="section in sections" :key="String(section.sectionId ?? section.sectionName)" :value="section.sectionId">{{ section.sectionName }}</option></select></label>
+      <label class="form-field"><span>知识点</span><select v-model.number="knowledgePointId" class="form-input" :disabled="!sectionId"><option :value="0">全部知识点</option><option v-for="point in points" :key="String(point.knowledgePointId ?? point.knowledgePointName)" :value="point.knowledgePointId">{{ point.knowledgePointName }}</option></select></label>
       <label class="form-field"><span>排序</span><select v-model="sort" class="form-input"><option value="count">错误次数最多</option><option value="knowledge">按知识点</option></select></label>
     </section>
     <RequestState :loading="filters.loading.value" :error="filters.error.value" @retry="filters.load" />

@@ -14,3 +14,16 @@
 @media(max-width:360px){.page-content{padding-inline:15px}.topbar{padding-inline:15px}.breadcrumb>span{display:none}.hero-copy{padding-left:17px}.hero-copy h2{font-size:21px}.concept-core{width:86px;height:86px}.concept-core>span{font-size:45px}.concept-node{padding:6px}.concept-node b{font-size:8px}.concept-node{font-size:5px}.module-card{padding:16px 13px}.module-card-title{flex-wrap:wrap;gap:5px}.module-card-title h3{font-size:13px}.module-card>p{font-size:9px}.section-title>span{display:none}.assistant-principles{gap:9px}.chat-topline .quiet-label{letter-spacing:0}.login-story h1{font-size:26px}.login-story .concept-art{right:-65px}.login-story,.login-workspace{padding-inline:23px}}
 @media(pointer:coarse){.icon-button{min-width:40px;min-height:40px}.sidebar-logout{min-height:44px}.text-button{min-height:34px}.send-button{width:38px;height:38px}.chat-composer textarea,.input-with-icon input,.search-input input{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+.desktop-panel-toggle{margin-left:-7px;color:#6d8465}
+@media(min-width:681px){
+  .platform-shell.sidebar-collapsed .sidebar{width:76px;padding-inline:11px;transition:width .2s,padding .2s}
+  .platform-shell.sidebar-collapsed .platform-body{width:calc(100% - 76px);margin-left:76px;transition:width .2s,margin-left .2s}
+  .platform-shell.sidebar-collapsed .sidebar .brand{justify-content:center;padding-inline:0}
+  .platform-shell.sidebar-collapsed .brand>span:last-child,.platform-shell.sidebar-collapsed .course-selector>span:nth-child(2),.platform-shell.sidebar-collapsed .course-selector>svg:last-child,.platform-shell.sidebar-collapsed .nav-link>span,.platform-shell.sidebar-collapsed .nav-section-label,.platform-shell.sidebar-collapsed .sidebar-tip,.platform-shell.sidebar-collapsed .sidebar-profile>span:nth-child(2),.platform-shell.sidebar-collapsed .sidebar-profile>svg{display:none}
+  .platform-shell.sidebar-collapsed .course-selector{justify-content:center;padding:8px 0}
+  .platform-shell.sidebar-collapsed .nav-link{justify-content:center;padding-inline:0}
+  .platform-shell.sidebar-collapsed .sidebar-profile{justify-content:center;padding-inline:0}
+  .platform-shell.sidebar-collapsed .sidebar-logout{justify-content:center;padding-inline:0}
+  .platform-shell.sidebar-collapsed .sidebar-logout>span{display:none}
+}
+@media(max-width:680px){.desktop-panel-toggle{display:none}}

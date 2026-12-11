@@ -3,6 +3,9 @@ package org.bupt.common.exception;
 public enum ErrorCode {
     BAD_REQUEST("400", "请求参数不合法"),
     EXERCISE_NOT_FOUND("404", "习题不存在"),
+    CHAPTER_NOT_FOUND("404", "章节不存在"),
+    COURSE_PPT_NOT_FOUND("404", "章节课件不存在"),
+    KNOWLEDGE_POINT_NOT_FOUND("404", "知识点不存在"),
     PRACTICE_NOT_FOUND("404", "练习不存在"),
     SUBMISSION_NOT_FOUND("404", "提交记录不存在"),
     PRACTICE_CLOSED("409", "练习已截止"),

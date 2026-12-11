@@ -11,6 +11,7 @@
     <modules>
         <module>common</module>
         <module>practice</module>
+        <module>kgraph</module>
         <module>auth</module>
     </modules>
 
@@ -42,6 +43,11 @@
             <dependency>
                 <groupId>org.bupt</groupId>
                 <artifactId>practice</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bupt</groupId>
+                <artifactId>kgraph</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

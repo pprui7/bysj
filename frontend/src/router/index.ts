@@ -35,7 +35,9 @@ export const router = createRouter({
         { path: 'teaching/questions', name: 'questions', component: () => import('../views/teacher/ExercisesView.vue'), meta: { title: '题目管理', roles: ['TEACHER'] } },
         ...allModules.filter(module => !['practice', 'wrong-questions', 'exercises', 'questions', 'teaching-practice'].includes(module.id)).map(module => ({
           path: module.path.slice(1), name: module.id,
-          component: module.id === 'assistant' ? () => import('../views/AssistantView.vue') : () => import('../views/ModuleView.vue'),
+          component: module.id === 'assistant' ? () => import('../views/AssistantView.vue')
+            : module.id === 'knowledge' ? () => import('../views/KnowledgeGraphView.vue')
+              : () => import('../views/ModuleView.vue'),
           props: { module }, meta: { title: module.title, roles: module.roles || ['STUDENT'] as Role[] },
         })),
         { path: 'account', name: 'account', component: () => import('../views/AccountView.vue'), meta: { title: '个人账号' } },

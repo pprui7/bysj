@@ -56,3 +56,9 @@ npm run build
 ```
 
 包含TypeScript/Vue类型检查，产物位于 `frontend/dist/`。按用户要求，已移除旧测试源码、测试依赖及旧静态前端，不建立新的测试套件。
+
+### 知识图谱课件预览
+
+将 PPTX 文件放入项目根目录 `data/course-ppt/`。`cskg.course_chunks.source_file` 填文件名（可不带 `.pptx`），例如 `第1章 计算与计算思维`；文件名需要与磁盘上的 PPTX 文件名对应。点击知识点时，按 `knowledge_point_id` 查询所有来源文件和 `page`，再按 `source_file` 聚合；每个文件分别显示其关联页码。`page` 使用从 1 开始的幻灯片编号。课件文件为本地教学资源，不会提交到 Git。
+
+如服务从其他目录启动，可通过 `COURSE_PPT_DIRECTORY` 指定课件目录。

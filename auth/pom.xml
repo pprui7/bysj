@@ -22,6 +22,10 @@
             <artifactId>practice</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.bupt</groupId>
+            <artifactId>kgraph</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
